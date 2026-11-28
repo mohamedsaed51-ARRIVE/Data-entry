@@ -7,17 +7,26 @@ Backend بـ Google Apps Script + واجهة `index.html` + ARRIVE Design System
 - `Code.gs` — الـ Backend: قراءة الشهور المسجلة في `Registry`، تجميعها في أوراق بيانات، وخدمة الـ Web App.
 - `index.html` — الواجهة (Vanilla JS + Chart.js) والـ tokens مدمجة فيها.
 - `design-system/arrive-tokens.css` — الـ tokens المعتمدة (منسوخة حرفيًا من Opration-d). غيّر الألوان من هنا فقط ثم شغّل `python3 design-system/build.py`.
-- `tests/test_parsers.js` — اختبار منطق القراءة على صفوف حقيقية من الشيتات (`node tests/test_parsers.js`).
+- `appsscript.json` — إعدادات المشروع (تفعيل Sheets API).
+- `tests/test_parsers.js` — اختبار منطق القراءة على صفوف حقيقية (`node tests/test_parsers.js`).
+- `tests/test_refresh.js` — اختبار التحديث بمحاكاة Apps Script: التحديث التدريجي، حد الوقت، الأخطاء، المسار البديل (`node tests/test_refresh.js`).
 
 ## التركيب (مرة واحدة)
 1. أنشئ Google Sheet جديد (مثلًا `ARRIVE – Consolidated Volume`) ← Extensions ← Apps Script.
 2. الصق `Code.gs`، وأضف ملف HTML باسم `index` بالظبط والصق فيه `index.html`.
-3. شغّل `setup` (وافق على الصلاحيات): تتكون ورقة `Registry` وفيها لينكات الشهور الخمسة (يونيو – أكتوبر 2026).
-4. شغّل `refreshAll` أو من قائمة ARRIVE Dashboard ← تحديث الكل. تتكون: `Delivery_Data` و`Pickup_Data` و`Daily_Data` و`Checks`.
-5. Deploy ← New deployment ← Web app (Execute as: Me).
-6. اختياري: ARRIVE Dashboard ← تفعيل التحديث اليومي.
+3. **فعّل خدمة Google Sheets API** (مهم للسرعة): في محرر Apps Script اضغط **+** جنب Services ← اختر **Google Sheets API** ← Add. (أو Project Settings ← Show appsscript.json ← استبدله بمحتوى `appsscript.json` من الريبو.) بدونها الكود يشتغل لكن أبطأ بكثير لأنه يفتح الملف كله.
+4. شغّل `setup` (وافق على الصلاحيات): تتكون ورقة `Registry` وفيها لينكات الشهور الخمسة (يونيو – أكتوبر 2026).
+5. شغّل `refreshAll` أو من قائمة ARRIVE Dashboard ← تحديث الكل. تتكون: `Delivery_Data` و`Pickup_Data` و`Daily_Data` و`Checks`.
+6. Deploy ← New deployment ← Web app (Execute as: Me).
+7. اختياري: ARRIVE Dashboard ← تفعيل التحديث اليومي.
 
 حسابك لازم يكون له صلاحية فتح الشيتات الشهرية.
+
+## لو ظهر Exceeded maximum execution time
+- أول سبب محتمل: خدمة Sheets API غير مفعّلة (الخطوة 3)، فالكود يفتح الملفات الشهرية كاملة وفيها `Source` بـ120 ألف صف.
+- شغّل ARRIVE Dashboard ← **تشخيص البطء** وابعت لي النتيجة: بتوضح وقت القراءة والتحليل وهل الـ API مفعّل.
+- الكود بيوقف نفسه قبل حد الـ 6 دقايق (4.5 دقيقة) ويكمل في التشغيل التالي: الشهور المؤجلة تظهر في `Registry` بحالة «مؤجل» — شغّل التحديث تاني.
+- بعد أول قراءة، التحديث العادي يعيد قراءة **آخر شهرين فقط**. «تحديث كامل» يعيد قراءة كل الشهور.
 
 ## كل شهر جديد
 1. حط لينك الشيت الجديد في أول صف فاضي في `Registry` (العمود A، والعمود B = `Y`).
@@ -36,4 +45,4 @@ Backend بـ Google Apps Script + واجهة `index.html` + ARRIVE Design System
 ## حدود معروفة
 - المرحلة 1 تعتمد على الأوراق المجمعة فقط. ورقة `Source` (~120 ألف صف) وتحليل المحافظات/الفروع/التحصيل/عمر الشحنة غير مشمولة (مرحلة 2).
 - `Checks` تقارن إجمالي التسليم بإجمالي البيك أب وبالصف العلوي في الشيت الأصلي؛ الفروق الكبيرة تظهر كتنبيه ويجب مراجعتها.
-- **حالة التحقق:** منطق القراءة اتجرب على بيانات حقيقية، والواجهة اتجربت ببيانات تجريبية. لم يُشغَّل الكود بعد داخل Apps Script على الشيتات الفعلية.
+- **حالة التحقق:** منطق القراءة اتجرب على صفوف حقيقية، والتحديث اتجرب بمحاكاة Apps Script، والواجهة ببيانات تجريبية. أول تشغيل فعلي على الشيتات كشف تجاوز وقت التنفيذ (إصدار 0.1.0)، والإصدار 0.2.0 يعالجه لكن **لم يُجرَّب بعد على شيتاتك الفعلية**.

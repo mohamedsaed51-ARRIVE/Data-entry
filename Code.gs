@@ -19,6 +19,8 @@ const CFG = {
   DELIVERY_TAB: 'delivery performance',
   PICKUP_TAB: 'daily pick up',
   UNKNOWN_AM: 'غير محدد',
+  MAX_ROWS: 3000,                    // أقصى عدد صفوف يُقرأ من كل ورقة
+  TIME_BUDGET_MS: 4.5 * 60 * 1000,   // حد Apps Script 6 دقايق؛ نوقف قبله ونكمل في التشغيل التالي
   INITIAL_SHEETS: [
     '1iF7-P4lwZoZRq8fPa-1QiMm7eVo_3_YcdNC2leXGBBA', // June 2026
     '1-2N1wC2SuZrfLQg5dFKxxZdtouIuRoyRsRLWoNyY5cg', // July 2026
@@ -192,6 +194,8 @@ function findSheetLoose_(ss, wanted) {
 function onOpen() {
   SpreadsheetApp.getUi().createMenu('ARRIVE Dashboard')
     .addItem('تحديث الكل', 'refreshAll')
+    .addItem('تحديث كامل (كل الشهور)', 'refreshAllForce')
+    .addItem('تشخيص البطء', 'diagnose')
     .addItem('إعداد أولي (Registry)', 'setup')
     .addItem('تفعيل التحديث اليومي', 'installDailyTrigger')
     .addToUi();
@@ -219,68 +223,142 @@ function installDailyTrigger() {
 
 /* ======================= Refresh ======================= */
 
-function refreshAll() {
+function refreshAll() { runRefresh_(false); }
+/** تحديث كامل: يعيد قراءة كل الشهور (بدل آخر شهرين فقط). */
+function refreshAllForce() { runRefresh_(true); }
+
+function q_(t) { return "'" + String(t).replace(/'/g, "''") + "'"; }
+
+/**
+ * يقرأ الورقتين المطلوبتين فقط (delivery performance + daily pick up) بدون تحميل الملف كله.
+ * الأسرع: Sheets API (Advanced Service "Sheets"). لو غير مفعّل نستخدم SpreadsheetApp كحل بديل (أبطأ).
+ */
+function fetchMonthSources_(id) {
+  const t0 = Date.now();
+  if (typeof Sheets !== 'undefined') {
+    const meta = Sheets.Spreadsheets.get(id, { fields: 'properties.title,sheets.properties.title' });
+    const titles = (meta.sheets || []).map(function (s) { return s.properties.title; });
+    const dT = titles.filter(function (t) { return norm_(t) === norm_(CFG.DELIVERY_TAB); })[0];
+    const pT = titles.filter(function (t) { return norm_(t) === norm_(CFG.PICKUP_TAB); })[0];
+    if (!dT) throw new Error('ورقة "delivery performance" غير موجودة');
+    if (!pT) throw new Error('ورقة "daily pick up" غير موجودة');
+    const res = Sheets.Spreadsheets.Values.batchGet(id, {
+      ranges: [q_(dT) + '!A1:AD' + CFG.MAX_ROWS, q_(pT) + '!A1:BH' + CFG.MAX_ROWS],
+      valueRenderOption: 'FORMATTED_VALUE'
+    });
+    return { name: meta.properties.title, d: res.valueRanges[0].values || [], p: res.valueRanges[1].values || [], via: 'api', ms: Date.now() - t0 };
+  }
+  const src = SpreadsheetApp.openById(id);
+  const dSh = findSheetLoose_(src, CFG.DELIVERY_TAB), pSh = findSheetLoose_(src, CFG.PICKUP_TAB);
+  if (!dSh) throw new Error('ورقة "delivery performance" غير موجودة');
+  if (!pSh) throw new Error('ورقة "daily pick up" غير موجودة');
+  const rd = function (sh, maxC) {
+    const r = Math.max(1, Math.min(sh.getLastRow(), CFG.MAX_ROWS)), c = Math.max(1, Math.min(sh.getLastColumn(), maxC));
+    return sh.getRange(1, 1, r, c).getDisplayValues();
+  };
+  return { name: src.getName(), d: rd(dSh, 30), p: rd(pSh, 60), via: 'SpreadsheetApp', ms: Date.now() - t0 };
+}
+
+function isKey_(k) { return /^\d{4}-\d{2}$/.test(String(k || '')); }
+
+function runRefresh_(force) {
+  const start = Date.now();
   const ss = SpreadsheetApp.getActive();
   const reg = ss.getSheetByName(CFG.REGISTRY);
   if (!reg) { setup(); return; }
   const last = reg.getLastRow();
   const regRows = last > 1 ? reg.getRange(2, 1, last - 1, 6).getValues() : [];
 
-  const delOut = [], pickOut = [], dailyOut = [], checks = [];
-  const seen = {};
-  const status = [];
+  const old = { del: readTable_(CFG.DELIVERY_OUT), pick: readTable_(CFG.PICKUP_OUT), daily: readTable_(CFG.DAILY_OUT), checks: readTable_(CFG.CHECKS_OUT) };
+  const have = {};
+  old.del.forEach(function (r) { have[r[0]] = true; });
+  // آخر شهرين دائمًا يُعاد قراءتهم (بيتغيروا). الأقدم يُترك لو اتقرأ قبل كده.
+  const known = regRows.map(function (r) { return String(r[3] || ''); }).filter(isKey_).sort();
+  const recent = {};
+  known.slice(-2).forEach(function (k) { recent[k] = true; });
 
-  regRows.forEach(function (rr, i) {
+  const fresh = { del: [], pick: [], daily: [], checks: [] };
+  const processed = {}, seen = {}, status = [];
+
+  regRows.forEach(function (rr) {
+    if (!rr[0]) { status.push(['', '', '']); return; }
     const id = extractId_(rr[0]);
     const active = String(rr[1] || 'Y').toUpperCase() !== 'N';
-    if (!rr[0]) { status.push(['', '', '']); return; }
+    const prevKey = String(rr[3] || '');
     if (!id) { status.push(['', new Date(), 'خطأ: لينك غير صالح']); return; }
-    if (!active) { status.push([rr[3] || '', rr[4] || '', 'متوقف (N)']); return; }
+    if (!active) { status.push([prevKey, rr[4] || '', 'متوقف (N)']); return; }
+    if (!force && isKey_(prevKey) && have[prevKey] && !recent[prevKey]) {
+      seen[prevKey] = true;
+      status.push([prevKey, rr[4] || '', 'محفوظ (لم يُعاد قراءته – استخدم التحديث الكامل لإعادته)']);
+      return;
+    }
+    if (Date.now() - start > CFG.TIME_BUDGET_MS) {
+      status.push(['', rr[4] || '', 'مؤجل: وقت التشغيل قارب على الانتهاء – شغّل "تحديث الكل" مرة تانية']);
+      return;
+    }
     try {
-      const src = SpreadsheetApp.openById(id);
-      const dSh = findSheetLoose_(src, CFG.DELIVERY_TAB);
-      const pSh = findSheetLoose_(src, CFG.PICKUP_TAB);
-      if (!dSh) throw new Error('ورقة "delivery performance" غير موجودة');
-      if (!pSh) throw new Error('ورقة "daily pick up" غير موجودة');
-      const dVals = dSh.getDataRange().getDisplayValues();
-      const pVals = pSh.getDataRange().getDisplayValues();
-
+      const t0 = Date.now();
+      const srcData = fetchMonthSources_(id);
       let key = String(rr[2] || '').trim();
-      const dRaw = parseDelivery_(dVals);
-      if (!/^\d{4}-\d{2}$/.test(key)) key = monthKeyFromText_(dRaw.title) || monthKeyFromText_(src.getName());
+      const dRaw = parseDelivery_(srcData.d);
+      if (!isKey_(key)) key = monthKeyFromText_(dRaw.title) || monthKeyFromText_(srcData.name);
       if (!key) throw new Error('تعذر تحديد الشهر (حط YYYY-MM في العمود C)');
       if (seen[key]) throw new Error('الشهر ' + key + ' مكرر مع صف آخر');
+      const pRaw = parsePickup_(srcData.p, key);
       seen[key] = true;
-
-      const pRaw = parsePickup_(pVals, key);
+      processed[key] = true;
 
       dRaw.rows.forEach(function (x) {
-        delOut.push([key, x.am, x.client, x.delivered, x.inprogress, x.ret, x.returned, x.compensated, x.total, x.flagged ? 1 : 0]);
+        fresh.del.push([key, x.am, x.client, x.delivered, x.inprogress, x.ret, x.returned, x.compensated, x.total, x.flagged ? 1 : 0]);
       });
       pRaw.rows.forEach(function (x) {
-        pickOut.push([key, x.am, x.client, x.total, x.avg, x.status, x.entry, x.daysSum, x.flagged ? 1 : 0]);
+        fresh.pick.push([key, x.am, x.client, x.total, x.avg, x.status, x.entry, x.daysSum, x.flagged ? 1 : 0]);
       });
-      pRaw.daily.forEach(function (d) { dailyOut.push([key, d.date, d.day, d.volume]); });
+      pRaw.daily.forEach(function (d) { fresh.daily.push([key, d.date, d.day, d.volume]); });
 
       const dTot = dRaw.rows.reduce(function (a, x) { return a + x.total; }, 0);
       const pTot = pRaw.rows.reduce(function (a, x) { return a + x.total; }, 0);
       const naD = dRaw.rows.filter(function (x) { return x.am === CFG.UNKNOWN_AM; }).length;
       const flg = dRaw.rows.filter(function (x) { return x.flagged; }).length;
-      checks.push([key, dTot, pTot, dTot - pTot, pRaw.headerTotal, pRaw.sheetDailyTotal,
+      fresh.checks.push([key, dTot, pTot, dTot - pTot, pRaw.headerTotal, pRaw.sheetDailyTotal,
         pRaw.daily.reduce(function (a, d) { return a + d.volume; }, 0) - pRaw.sheetDailyTotal,
         dRaw.rows.length, pRaw.rows.length, naD, flg]);
-      status.push([key, new Date(), 'تم (' + dRaw.rows.length + ' راسل)']);
+      status.push([key, new Date(), 'تم (' + dRaw.rows.length + ' راسل) – ' + Math.round((Date.now() - t0) / 100) / 10 + ' ث عبر ' + srcData.via]);
     } catch (e) {
-      status.push(['', new Date(), 'خطأ: ' + e.message]);
+      status.push([prevKey, new Date(), 'خطأ: ' + e.message]);
     }
   });
 
   if (regRows.length) reg.getRange(2, 4, status.length, 3).setValues(status);
 
-  writeTable_(ss, CFG.DELIVERY_OUT, ['Month', 'AccountManager', 'Client', 'Delivered', 'InProgress', 'Return', 'Returned', 'Compensated', 'Total', 'Flagged'], delOut);
-  writeTable_(ss, CFG.PICKUP_OUT, ['Month', 'AccountManager', 'Client', 'TotalAWB', 'AvgPerDay', 'CustomerStatus', 'Setup', 'DaysSum', 'Flagged'], pickOut);
-  writeTable_(ss, CFG.DAILY_OUT, ['Month', 'Date', 'Day', 'Volume'], dailyOut);
-  writeTable_(ss, CFG.CHECKS_OUT, ['Month', 'Delivery total (calc)', 'Pickup total (calc)', 'Diff delivery-pickup', 'Pickup total (sheet header)', 'Daily total (sheet row)', 'Diff daily (calc - sheet)', 'Delivery clients', 'Pickup clients', 'AM = #N/A clients', 'Flagged accounts'], checks);
+  // دمج: الشهور اللي اتعالجت تتبدّل، والباقي يفضل زي ما هو.
+  const merge = function (oldRows, freshRows) {
+    return oldRows.filter(function (r) { return !processed[r[0]]; }).concat(freshRows)
+      .sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; });
+  };
+  writeTable_(ss, CFG.DELIVERY_OUT, ['Month', 'AccountManager', 'Client', 'Delivered', 'InProgress', 'Return', 'Returned', 'Compensated', 'Total', 'Flagged'], merge(old.del, fresh.del));
+  writeTable_(ss, CFG.PICKUP_OUT, ['Month', 'AccountManager', 'Client', 'TotalAWB', 'AvgPerDay', 'CustomerStatus', 'Setup', 'DaysSum', 'Flagged'], merge(old.pick, fresh.pick));
+  writeTable_(ss, CFG.DAILY_OUT, ['Month', 'Date', 'Day', 'Volume'], merge(old.daily, fresh.daily));
+  writeTable_(ss, CFG.CHECKS_OUT, ['Month', 'Delivery total (calc)', 'Pickup total (calc)', 'Diff delivery-pickup', 'Pickup total (sheet header)', 'Daily total (sheet row)', 'Diff daily (calc - sheet)', 'Delivery clients', 'Pickup clients', 'AM = #N/A clients', 'Flagged accounts'], merge(old.checks, fresh.checks));
+}
+
+/** تشخيص البطء: يقيس كل خطوة على أول لينك في Registry ويعرض النتيجة. */
+function diagnose() {
+  const reg = SpreadsheetApp.getActive().getSheetByName(CFG.REGISTRY);
+  const id = extractId_(reg.getRange(2, 1).getValue());
+  const out = [];
+  const t0 = Date.now();
+  const src = fetchMonthSources_(id);
+  out.push('القراءة عبر ' + src.via + ': ' + src.ms + ' ms (صفوف التسليم ' + src.d.length + '، صفوف البيك أب ' + src.p.length + ')');
+  if (src.via !== 'api') out.push('تنبيه: خدمة Sheets API غير مفعّلة – فعّلها من Services (+) ← Google Sheets API لتسريع القراءة.');
+  const t1 = Date.now();
+  const dRaw = parseDelivery_(src.d);
+  const key = monthKeyFromText_(dRaw.title) || monthKeyFromText_(src.name) || '2000-01';
+  const pRaw = parsePickup_(src.p, key);
+  out.push('التحليل: ' + (Date.now() - t1) + ' ms (' + dRaw.rows.length + ' راسل تسليم، ' + pRaw.rows.length + ' راسل بيك أب)');
+  out.push('الإجمالي: ' + (Date.now() - t0) + ' ms');
+  Logger.log(out.join('\n'));
+  SpreadsheetApp.getUi().alert(out.join('\n'));
 }
 
 function writeTable_(ss, name, header, rows) {
@@ -322,5 +400,5 @@ function getDashboardData() {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, extractId_, toNum_ };
+  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, extractId_, toNum_, runRefresh_, refreshAll, refreshAllForce, CFG };
 }
