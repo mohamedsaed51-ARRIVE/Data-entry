@@ -17,7 +17,7 @@ Backend بـ Google Apps Script + واجهة `index.html` + ARRIVE Design System
 3. **فعّل خدمة Google Sheets API** (مهم للسرعة): في محرر Apps Script اضغط **+** جنب Services ← اختر **Google Sheets API** ← Add. (أو Project Settings ← Show appsscript.json ← استبدله بمحتوى `appsscript.json` من الريبو.) بدونها الكود يشتغل لكن أبطأ بكثير لأنه يفتح الملف كله.
 4. شغّل `setup` (وافق على الصلاحيات): تتكون ورقة `Registry` وفيها لينكات الشهور الخمسة (يونيو – أكتوبر 2026).
 5. شغّل `refreshAll` أو من قائمة ARRIVE Dashboard ← تحديث الكل. تتكون: `Delivery_Data` و`Pickup_Data` و`Daily_Data` و`Checks`.
-6. Deploy ← New deployment ← Web app (Execute as: Me).
+6. Deploy ← New deployment ← Web app (Execute as: Me). **عند تحديث الكود لاحقًا:** Deploy ← Manage deployments ← ✏️ ← Version: New version ← Deploy (بنفس اللينك، بدل New deployment).
 7. اختياري: ARRIVE Dashboard ← تفعيل التحديث اليومي.
 
 حسابك لازم يكون له صلاحية فتح الشيتات الشهرية.

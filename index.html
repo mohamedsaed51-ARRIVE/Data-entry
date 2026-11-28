@@ -257,7 +257,8 @@ function render(){
   const inR = r => months.includes(r[0]) && (!am || r[1] === am);
   const del = D.delivery.filter(inR);
   const per = {}; months.forEach(k => per[k] = agg(del.filter(r => r[0] === k)));
-  const lab = k => D.months.find(m => m.key === k).label;
+  const now = new Date(), curKey = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0');
+  const lab = k => D.months.find(m => m.key === k).label + (k === curKey ? ' (جارٍ)' : '');
 
   // pickup avg/day per month (from daily table; AM filter not applicable to daily totals)
   const dailyBy = {}; D.daily.forEach(r => { (dailyBy[r[0]] = dailyBy[r[0]] || []).push(r); });
@@ -266,6 +267,7 @@ function render(){
 
   // warnings
   const w = [];
+  if (months.includes(curKey)) w.push(`<bdi>${lab(curKey)}</bdi>: شهر لم يكتمل بعد، فنسب «قيد التنفيذ» و«المرتجع» غير نهائية ولا تُقارن مباشرة بالشهور المقفلة.`);
   D.checks.filter(c => months.includes(c[0])).forEach(c => {
     const diff = c[3];
     if (Math.abs(diff) > 0.005*Math.max(c[1],1)) w.push(`<bdi>${lab(c[0])}</bdi>: إجمالي ورقة التسليم (${fmt(c[1])}) يختلف عن إجمالي البيك أب (${fmt(c[2])}) بفارق ${fmt(diff)}. راجع تعريف كل ورقة.`);

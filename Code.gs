@@ -218,7 +218,15 @@ function setup() {
 
 function installDailyTrigger() {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'refreshAll') ScriptApp.deleteTrigger(t); });
-  ScriptApp.newTrigger('refreshAll').timeBased().everyDays(1).atHour(6).create();
+  ScriptApp.newTrigger('refreshAll').timeBased().everyDays(1).atHour(6).inTimezone('Africa/Cairo').create();
+}
+
+/** يسجّل التحديث اليومي (6 صباحًا بتوقيت القاهرة) تلقائيًا لو غير موجود. آمن للتكرار. */
+function ensureDailyTrigger_() {
+  try {
+    const has = ScriptApp.getProjectTriggers().some(function (t) { return t.getHandlerFunction() === 'refreshAll'; });
+    if (!has) ScriptApp.newTrigger('refreshAll').timeBased().everyDays(1).atHour(6).inTimezone('Africa/Cairo').create();
+  } catch (e) { Logger.log('تعذر تسجيل التحديث اليومي: ' + e.message); }
 }
 
 /* ======================= Refresh ======================= */
@@ -266,6 +274,7 @@ function runRefresh_(force) {
   const ss = SpreadsheetApp.getActive();
   const reg = ss.getSheetByName(CFG.REGISTRY);
   if (!reg) { setup(); return; }
+  ensureDailyTrigger_();
   const last = reg.getLastRow();
   const regRows = last > 1 ? reg.getRange(2, 1, last - 1, 6).getValues() : [];
 

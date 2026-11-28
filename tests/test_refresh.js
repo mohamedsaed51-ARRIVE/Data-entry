@@ -45,6 +45,8 @@ const SRC = {
 let apiCalls = 0, failIds = {};
 function setupGlobals(withApi) {
   global.Logger = { log() {} };
+  global.TRIGGERS = [];
+  global.ScriptApp = { getProjectTriggers() { return global.TRIGGERS; }, newTrigger(fn) { const o = { fn, timeBased() { return o; }, everyDays() { return o; }, atHour() { return o; }, inTimezone(z) { o.tz = z; return o; }, create() { global.TRIGGERS.push({ getHandlerFunction: () => fn, tz: o.tz }); return o; } }; return o; } };
   global.SpreadsheetApp = {
     _active: null, getActive() { return this._active; }, getUi() { return { alert() {}, createMenu() { return { addItem() { return this; }, addToUi() {} }; } }; },
     openById(id) { const s = SRC[id]; if (failIds[id]) throw new Error('no access'); return new FakeSS(s.name, [new FakeSheet('delivery performance ', s.delivery), new FakeSheet('daily pick up ', s.pickup), new FakeSheet('Source', [])]); }
@@ -78,7 +80,9 @@ assert.strictEqual(tbl(ss, 'Daily_Data').length, 6);
 assert.strictEqual(tbl(ss, 'Checks').length, 3);
 assert(stat(ss).every(x => /^تم/.test(x) && /api/.test(x)), stat(ss).join('|'));
 assert.strictEqual(ss.getSheetByName('Registry').data[1][3], '2026-06');
-console.log('1 OK first run via API');
+assert.strictEqual(global.TRIGGERS.length, 1, 'daily trigger auto-installed once');
+assert.strictEqual(global.TRIGGERS[0].tz, 'Africa/Cairo');
+console.log('1 OK first run via API + daily trigger auto-installed');
 
 // 2) إعادة التشغيل: الأقدم يتخطى، آخر شهرين يتقرأ، والبيانات كلها باقية
 apiCalls = 0; m.refreshAll();
@@ -86,7 +90,8 @@ assert.strictEqual(apiCalls, 2, 'only the 2 latest months re-read, got ' + apiCa
 assert(/^محفوظ/.test(stat(ss)[0]) && /^تم/.test(stat(ss)[1]) && /^تم/.test(stat(ss)[2]), stat(ss).join('|'));
 assert.deepStrictEqual([...new Set(tbl(ss, 'Delivery_Data').map(r => r[0]))], ['2026-06', '2026-07', '2026-08']);
 assert.strictEqual(tbl(ss, 'Delivery_Data').length, 6);               // لا تكرار
-console.log('2 OK incremental re-run, no duplicates');
+assert.strictEqual(global.TRIGGERS.length, 1, 'no duplicate trigger');
+console.log('2 OK incremental re-run, no duplicates, no duplicate trigger');
 
 // 3) شهر جديد يتضاف + تحديث كامل
 ss.getSheetByName('Registry').data.push([ids[3], 'Y', '', '', '', '']);
