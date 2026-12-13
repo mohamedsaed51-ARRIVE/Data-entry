@@ -270,6 +270,16 @@ function fetchMonthSources_(id) {
 function isKey_(k) { return /^\d{4}-\d{2}$/.test(String(k || '')); }
 
 function runRefresh_(force) {
+  // قفل لمنع تشغيلين متزامنين (يدوي + trigger) من الكتابة فوق بعض.
+  let lock = null;
+  if (typeof LockService !== 'undefined') {
+    lock = LockService.getScriptLock();
+    if (!lock.tryLock(30000)) { Logger.log('تحديث آخر قيد التشغيل – تم التخطي'); return; }
+  }
+  try { doRefresh_(force); } finally { if (lock) lock.releaseLock(); }
+}
+
+function doRefresh_(force) {
   const start = Date.now();
   const ss = SpreadsheetApp.getActive();
   const reg = ss.getSheetByName(CFG.REGISTRY);
@@ -302,7 +312,7 @@ function runRefresh_(force) {
       return;
     }
     if (Date.now() - start > CFG.TIME_BUDGET_MS) {
-      status.push(['', rr[4] || '', 'مؤجل: وقت التشغيل قارب على الانتهاء – شغّل "تحديث الكل" مرة تانية']);
+      status.push([prevKey, rr[4] || '', 'مؤجل: وقت التشغيل قارب على الانتهاء – شغّل "تحديث الكل" مرة تانية']);
       return;
     }
     try {
@@ -370,10 +380,14 @@ function diagnose() {
   SpreadsheetApp.getUi().alert(out.join('\n'));
 }
 
+/** أعمدة تُكتب كنص حتى لا يحوّلها Sheets لتاريخ (مثل 2026-06). */
+const TEXT_COLS_ = { Delivery_Data: [1], Pickup_Data: [1], Daily_Data: [1, 2], Checks: [1] };
+
 function writeTable_(ss, name, header, rows) {
   let sh = ss.getSheetByName(name);
   if (!sh) sh = ss.insertSheet(name);
   sh.clearContents();
+  (TEXT_COLS_[name] || []).forEach(function (c) { sh.getRange(1, c, Math.max(rows.length + 1, 2), 1).setNumberFormat('@'); });
   sh.getRange(1, 1, 1, header.length).setValues([header]).setFontWeight('bold').setBackground('#e8eaed');
   sh.setFrozenRows(1);
   if (rows.length) sh.getRange(2, 1, rows.length, header.length).setValues(rows);
@@ -390,7 +404,14 @@ function doGet() {
 function readTable_(name) {
   const sh = SpreadsheetApp.getActive().getSheetByName(name);
   if (!sh || sh.getLastRow() < 2) return [];
-  return sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+  const pad = function (n) { return n < 10 ? '0' + n : '' + n; };
+  const vals = sh.getRange(2, 1, sh.getLastRow() - 1, sh.getLastColumn()).getValues();
+  // حماية: لو Sheets حوّل الشهر/التاريخ لـ Date نرجّعه لنص ثابت.
+  vals.forEach(function (r) {
+    if (r[0] instanceof Date) r[0] = r[0].getFullYear() + '-' + pad(r[0].getMonth() + 1);
+    if (name === CFG.DAILY_OUT && r[1] instanceof Date) r[1] = r[1].getFullYear() + '-' + pad(r[1].getMonth() + 1) + '-' + pad(r[1].getDate());
+  });
+  return vals;
 }
 
 function getDashboardData() {

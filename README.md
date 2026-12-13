@@ -10,6 +10,7 @@ Backend بـ Google Apps Script + واجهة `index.html` + ARRIVE Design System
 - `appsscript.json` — إعدادات المشروع (تفعيل Sheets API).
 - `tests/test_parsers.js` — اختبار منطق القراءة على صفوف حقيقية (`node tests/test_parsers.js`).
 - `tests/test_refresh.js` — اختبار التحديث بمحاكاة Apps Script: التحديث التدريجي، حد الوقت، الأخطاء، المسار البديل (`node tests/test_refresh.js`).
+- `tests/test_ui.js` — اختبار منطق الواجهة بمحاكاة DOM (`node tests/test_ui.js`).
 
 ## التركيب (مرة واحدة)
 1. أنشئ Google Sheet جديد (مثلًا `ARRIVE – Consolidated Volume`) ← Extensions ← Apps Script.

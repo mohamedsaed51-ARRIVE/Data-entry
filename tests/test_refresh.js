@@ -8,6 +8,7 @@ class FakeRange {
   getDisplayValues() { return this.getValues().map(r => r.map(String)); }
   setValues(v) { v.forEach((row, i) => row.forEach((x, j) => { const R = this.r - 1 + i; (this.sh.data[R] = this.sh.data[R] || [])[this.c - 1 + j] = x; })); return this; }
   setFontWeight() { return this; } setBackground() { return this; }
+  setNumberFormat(f) { for (let i = 0; i < this.nr; i++) { this.sh.fmt = this.sh.fmt || {}; this.sh.fmt[this.c] = f; } return this; }
 }
 class FakeSheet {
   constructor(name, data) { this.name = name; this.data = data || []; }
@@ -46,6 +47,8 @@ let apiCalls = 0, failIds = {};
 function setupGlobals(withApi) {
   global.Logger = { log() {} };
   global.TRIGGERS = [];
+  global.LOCK = { held: false, busy: false };
+  global.LockService = { getScriptLock() { return { tryLock() { if (global.LOCK.busy) return false; global.LOCK.held = true; return true; }, releaseLock() { global.LOCK.held = false; } }; } };
   global.ScriptApp = { getProjectTriggers() { return global.TRIGGERS; }, newTrigger(fn) { const o = { fn, timeBased() { return o; }, everyDays() { return o; }, atHour() { return o; }, inTimezone(z) { o.tz = z; return o; }, create() { global.TRIGGERS.push({ getHandlerFunction: () => fn, tz: o.tz }); return o; } }; return o; } };
   global.SpreadsheetApp = {
     _active: null, getActive() { return this._active; }, getUi() { return { alert() {}, createMenu() { return { addItem() { return this; }, addToUi() {} }; } }; },
@@ -124,4 +127,29 @@ setupGlobals(false); ss = freshMaster(ids.slice(0, 2)); m.refreshAll();
 assert(stat(ss).every(x => /^تم/.test(x) && /SpreadsheetApp/.test(x)), stat(ss).join('|'));
 assert.strictEqual(tbl(ss, 'Delivery_Data').length, 4);
 console.log('6 OK fallback without Sheets API');
+
+// 7) أعمدة الشهر نصية + القراءة تحوّل Date إلى YYYY-MM
+setupGlobals(true); ss = freshMaster(ids.slice(0, 2)); m.refreshAll();
+assert.strictEqual(ss.getSheetByName('Delivery_Data').fmt[1], '@');
+assert.strictEqual(ss.getSheetByName('Daily_Data').fmt[2], '@');
+ss.getSheetByName('Delivery_Data').data[1][0] = new Date(2026, 5, 15);   // محاكاة تحويل Sheets للتاريخ
+m.refreshAll();
+assert.deepStrictEqual([...new Set(tbl(ss, 'Delivery_Data').map(r => r[0]))], ['2026-06', '2026-07']);
+console.log('7 OK month stored as text, Date coerced back, no duplicates');
+
+// 8) قفل: لو تشغيل آخر شغال لا نكتب شيئًا، والقفل يتحرر بعد التشغيل
+ss = freshMaster(ids.slice(0, 2)); global.LOCK.busy = true; m.refreshAll();
+assert.strictEqual(ss.getSheetByName('Delivery_Data'), null);
+global.LOCK.busy = false; m.refreshAll();
+assert.strictEqual(global.LOCK.held, false);
+assert(ss.getSheetByName('Delivery_Data'));
+console.log('8 OK lock prevents concurrent run and is released');
+
+// 9) المؤجل يحتفظ بمفتاح الشهر
+ss = freshMaster(ids); m.refreshAll();
+m.CFG.TIME_BUDGET_MS = 1000; let t2 = 0; Date.now = () => (t2 += 900); m.refreshAllForce(); Date.now = realNow;
+const keys = ss.getSheetByName('Registry').data.slice(1).map(r => r[3]);
+assert(stat(ss).some(x => /^مؤجل/.test(x)) && keys.every(k => /^\d{4}-\d{2}$/.test(k)), keys.join('|'));
+m.CFG.TIME_BUDGET_MS = 1e9;
+console.log('9 OK deferred month keeps its key');
 console.log('ALL REFRESH TESTS PASSED');

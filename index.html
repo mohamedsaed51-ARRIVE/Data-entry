@@ -234,7 +234,7 @@ function init(data){
   const opts = D.months.map(m => `<option value="${m.key}">${m.label}</option>`).join('');
   fill('fFrom', opts, prevF || D.months[0].key); fill('fTo', opts, prevT || D.months[D.months.length-1].key);
   const ams = [...new Set(D.delivery.map(r => r[1]))].sort();
-  fill('fAM', '<option value="">الكل</option>' + ams.map(a => `<option>${a}</option>`).join(''), prevA || '');
+  fill('fAM', '<option value="">الكل</option>' + ams.map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join(''), prevA || '');
   ['fFrom','fTo','fAM'].forEach(id => document.getElementById(id).onchange = render);
   document.getElementById('fSearch').oninput = render;
   document.getElementById('gen').textContent = 'آخر تجهيز للبيانات: ' + new Date(D.generatedAt).toLocaleString('ar-EG');
@@ -254,6 +254,12 @@ function agg(rows){
 function render(){
   const from = val('fFrom'), to = val('fTo'), am = val('fAM'), q = val('fSearch').trim().toLowerCase();
   const months = D.months.map(m => m.key).filter(k => k >= from && k <= to);
+  if(!months.length){
+    ['kpis','cmp','tAM','tCli','notes'].forEach(id => document.getElementById(id).innerHTML = '');
+    Object.values(charts).forEach(c => c.destroy()); charts = {};
+    document.getElementById('warns').innerHTML = '<div class="warn">الفترة المختارة غير صحيحة: «من» بعد «إلى». اختر شهر البداية قبل شهر النهاية.</div>';
+    return;
+  }
   const inR = r => months.includes(r[0]) && (!am || r[1] === am);
   const del = D.delivery.filter(inR);
   const per = {}; months.forEach(k => per[k] = agg(del.filter(r => r[0] === k)));
