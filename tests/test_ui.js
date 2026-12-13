@@ -19,3 +19,20 @@ assert(/غير صحيحة/.test(els.warns.innerHTML));
 els.fFrom.value = '2026-06'; els.fTo.value = '2026-07'; api.render();
 assert(/kpi/.test(els.kpis.innerHTML));
 console.log('UI TESTS PASSED');
+
+// رابط فيه #t=KEY: يُحفظ المفتاح ويُستخدم في الطلب ويُمسح من العنوان
+(function () {
+  const store = {}; let url = null, replaced = null;
+  global.localStorage = { getItem: k => store[k] || null, setItem: (k, v) => store[k] = v, removeItem: k => delete store[k] };
+  global.location = { hash: '#t=abc%20123', pathname: '/', search: '' };
+  global.history = { replaceState: (a, b, u) => replaced = u };
+  global.window = { ARRIVE_CONFIG: { apiUrl: 'https://x/exec' } };
+  global.google = undefined;
+  global.fetch = u => { url = u; return new Promise(() => {}); };
+  const a2 = new Function(js + '; return {load};')();
+  a2.load();
+  assert.strictEqual(store.arrive_token, 'abc 123');
+  assert(/token=abc%20123/.test(url), url);
+  assert.strictEqual(replaced, '/');
+  console.log('UI HASH TOKEN OK');
+})();

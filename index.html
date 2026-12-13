@@ -233,6 +233,9 @@ function load(){
   // خارج Apps Script (مثل Vercel): نجلب JSON من الـ Web App بمفتاح وصول
   const cfg = window.ARRIVE_CONFIG || {};
   if (!cfg.apiUrl) { showErr({message:'لم يُضبط apiUrl في config.js'}); return; }
+  // رابط يحمل المفتاح: https://.../#t=KEY ← يُحفظ ثم يُخفى من شريط العنوان
+  const hm = (location.hash || '').match(/[#&]t=([^&]+)/);
+  if (hm) { try { localStorage.setItem('arrive_token', decodeURIComponent(hm[1])); } catch (e) {} history.replaceState(null, '', location.pathname + location.search); }
   let token = localStorage.getItem('arrive_token') || '';
   if (!token) { token = (prompt('أدخل مفتاح الوصول للداشبورد') || '').trim(); if (!token) { showErr({message:'مفتاح الوصول مطلوب'}); return; } }
   fetch(cfg.apiUrl + (cfg.apiUrl.includes('?') ? '&' : '?') + 'action=data&token=' + encodeURIComponent(token))
