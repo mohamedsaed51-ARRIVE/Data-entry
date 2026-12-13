@@ -198,6 +198,7 @@ function onOpen() {
     .addItem('تشخيص البطء', 'diagnose')
     .addItem('إعداد أولي (Registry)', 'setup')
     .addItem('تفعيل التحديث اليومي', 'installDailyTrigger')
+    .addItem('مفتاح الوصول لـ Vercel', 'setupApiToken')
     .addToUi();
 }
 
@@ -395,7 +396,27 @@ function writeTable_(ss, name, header, rows) {
 
 /* ======================= Web app ======================= */
 
-function doGet() {
+/** يولّد مفتاح وصول للـ API (يُستخدم من Vercel) ويخزنه في Script Properties. شغّله مرة، وكرره لتغيير المفتاح. */
+function setupApiToken() {
+  const t = Utilities.getUuid().replace(/-/g, '') + Utilities.getUuid().replace(/-/g, '');
+  PropertiesService.getScriptProperties().setProperty('DASH_TOKEN', t);
+  Logger.log('DASH_TOKEN = ' + t);
+  try { SpreadsheetApp.getUi().alert('مفتاح الوصول (احفظه، وسيُطلب مرة واحدة عند فتح الداشبورد على Vercel):\n\n' + t); } catch (e) {}
+  return t;
+}
+
+function json_(obj) {
+  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+}
+
+function doGet(e) {
+  const p = (e && e.parameter) || {};
+  if (p.action === 'data') {
+    const token = PropertiesService.getScriptProperties().getProperty('DASH_TOKEN');
+    // بدون مفتاح مضبوط أو مفتاح خاطئ: لا بيانات.
+    if (!token || p.token !== token) return json_({ error: 'unauthorized' });
+    try { return json_(getDashboardData()); } catch (err) { return json_({ error: String(err && err.message || err) }); }
+  }
   return HtmlService.createHtmlOutputFromFile('index')
     .setTitle('ARRIVE – لوحة الحجم المجمعة')
     .addMetaTag('viewport', 'width=device-width, initial-scale=1');
@@ -430,5 +451,5 @@ function getDashboardData() {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, extractId_, toNum_, runRefresh_, refreshAll, refreshAllForce, CFG };
+  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, extractId_, toNum_, runRefresh_, doGet, getDashboardData, refreshAll, refreshAllForce, CFG };
 }

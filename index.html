@@ -7,6 +7,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="config.js" onerror="void 0"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
 <style id="arrive-ds-css">
 /*ARRIVE-DS-CSS:BEGIN*/
@@ -222,9 +223,25 @@ const pct = (a,b) => b ? (a/b*100) : 0;
 const pf = n => n.toFixed(1) + '%';
 let D = null, charts = {}, sortKey = 'total', sortDir = -1;
 
+function showErr(e){ document.getElementById('msg').hidden = false; document.getElementById('msg').textContent = 'خطأ: ' + (e && e.message || e); }
 function load(){
   document.getElementById('msg').hidden = false; document.getElementById('msg').textContent = 'جاري تحميل البيانات…';
-  google.script.run.withSuccessHandler(init).withFailureHandler(e => { document.getElementById('msg').textContent = 'خطأ: ' + (e && e.message || e); }).getDashboardData();
+  if (typeof google !== 'undefined' && google.script && google.script.run) {      // داخل Apps Script
+    google.script.run.withSuccessHandler(init).withFailureHandler(showErr).getDashboardData();
+    return;
+  }
+  // خارج Apps Script (مثل Vercel): نجلب JSON من الـ Web App بمفتاح وصول
+  const cfg = window.ARRIVE_CONFIG || {};
+  if (!cfg.apiUrl) { showErr({message:'لم يُضبط apiUrl في config.js'}); return; }
+  let token = localStorage.getItem('arrive_token') || '';
+  if (!token) { token = (prompt('أدخل مفتاح الوصول للداشبورد') || '').trim(); if (!token) { showErr({message:'مفتاح الوصول مطلوب'}); return; } }
+  fetch(cfg.apiUrl + (cfg.apiUrl.includes('?') ? '&' : '?') + 'action=data&token=' + encodeURIComponent(token))
+    .then(r => r.json())
+    .then(d => {
+      if (d && d.error === 'unauthorized') { localStorage.removeItem('arrive_token'); throw new Error('مفتاح الوصول غير صحيح – أعد المحاولة'); }
+      if (d && d.error) throw new Error(d.error);
+      localStorage.setItem('arrive_token', token); init(d);
+    }).catch(showErr);
 }
 
 function init(data){

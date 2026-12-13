@@ -1,0 +1,18 @@
+// اختبار doGet(API): بدون مفتاح أو بمفتاح خاطئ لا بيانات، وبالمفتاح الصحيح JSON.
+const assert = require('assert'), path = require('path');
+let prop = null;
+global.PropertiesService = { getScriptProperties: () => ({ getProperty: () => prop }) };
+global.ContentService = { MimeType: { JSON: 'json' }, createTextOutput: t => ({ t, setMimeType() { return this; } }) };
+global.HtmlService = { createHtmlOutputFromFile: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, html: true }) };
+global.SpreadsheetApp = { getActive: () => ({ getSheetByName: () => null }) };
+const m = require(path.join(__dirname, '..', 'Code.gs'));
+const call = p => JSON.parse(m.doGet({ parameter: p }).t);
+assert.strictEqual(call({ action: 'data', token: 'x' }).error, 'unauthorized');   // لا مفتاح مضبوط
+prop = 'secret';
+assert.strictEqual(call({ action: 'data' }).error, 'unauthorized');
+assert.strictEqual(call({ action: 'data', token: 'bad' }).error, 'unauthorized');
+const ok = call({ action: 'data', token: 'secret' });
+assert(Array.isArray(ok.months) && ok.error === undefined);
+assert.strictEqual(m.doGet({ parameter: {} }).html, true);                       // الصفحة العادية
+assert.strictEqual(m.doGet().html, true);
+console.log('API TESTS PASSED');
