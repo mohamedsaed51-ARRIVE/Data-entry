@@ -8,7 +8,7 @@ global.HtmlService = { createHtmlOutputFromFile: () => ({ setTitle() { return th
 global.SpreadsheetApp = { getActive: () => ({ getSheetByName: () => null }) };
 const m = require(path.join(__dirname, '..', 'Code.gs'));
 const call = p => JSON.parse(m.doGet({ parameter: p }).t);
-assert.strictEqual(call({ action: 'data', token: 'x' }).error, 'unauthorized');   // لا مفتاح مضبوط
+assert(Array.isArray(call({ action: 'data' }).months), 'default is open when no token is configured');
 prop = 'secret';
 assert.strictEqual(call({ action: 'data' }).error, 'unauthorized');
 assert.strictEqual(call({ action: 'data', token: 'bad' }).error, 'unauthorized');

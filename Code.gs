@@ -422,8 +422,8 @@ function doGet(e) {
     const props = PropertiesService.getScriptProperties();
     const token = props.getProperty('DASH_TOKEN');
     const open = props.getProperty('DASH_PUBLIC') === '1';
-    // الوضع المفتوح أو مفتاح صحيح فقط؛ غير ذلك لا بيانات.
-    if (!open && (!token || p.token !== token)) return json_({ error: 'unauthorized' });
+    // الافتراضي مفتوح (مثل باقي لوحات ARRIVE). لو تم توليد مفتاح (setupApiToken) يصبح مطلوبًا إلا لو فُعّل الوضع المفتوح.
+    if (token && !open && p.token !== token) return json_({ error: 'unauthorized' });
     try { return json_(getDashboardData()); } catch (err) { return json_({ error: String(err && err.message || err) }); }
   }
   return HtmlService.createHtmlOutputFromFile('index')
