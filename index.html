@@ -237,13 +237,12 @@ function load(){
   const hm = (location.hash || '').match(/[#&]t=([^&]+)/);
   if (hm) { try { localStorage.setItem('arrive_token', decodeURIComponent(hm[1])); } catch (e) {} history.replaceState(null, '', location.pathname + location.search); }
   let token = localStorage.getItem('arrive_token') || '';
-  if (!token) { showErr({message:'افتح الداشبورد من الرابط الكامل المحفوظ (الذي يحتوي #t=...)'}); return; }
-  fetch(cfg.apiUrl + (cfg.apiUrl.includes('?') ? '&' : '?') + 'action=data&token=' + encodeURIComponent(token))
+  fetch(cfg.apiUrl + (cfg.apiUrl.includes('?') ? '&' : '?') + 'action=data' + (token ? '&token=' + encodeURIComponent(token) : ''))
     .then(r => r.json())
     .then(d => {
-      if (d && d.error === 'unauthorized') { localStorage.removeItem('arrive_token'); throw new Error('مفتاح الوصول غير صحيح – أعد المحاولة'); }
+      if (d && d.error === 'unauthorized') { localStorage.removeItem('arrive_token'); throw new Error('الداشبورد غير مفتوح بدون مفتاح. شغّل «فتح الداشبورد بدون مفتاح» في Apps Script، أو افتح الرابط الذي يحتوي #t=...'); }
       if (d && d.error) throw new Error(d.error);
-      localStorage.setItem('arrive_token', token); init(d);
+      if (token) localStorage.setItem('arrive_token', token); init(d);
     }).catch(showErr);
 }
 

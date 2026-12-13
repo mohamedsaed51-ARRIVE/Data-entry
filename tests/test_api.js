@@ -1,7 +1,8 @@
 // اختبار doGet(API): بدون مفتاح أو بمفتاح خاطئ لا بيانات، وبالمفتاح الصحيح JSON.
 const assert = require('assert'), path = require('path');
 let prop = null;
-global.PropertiesService = { getScriptProperties: () => ({ getProperty: () => prop }) };
+let pub = null;
+global.PropertiesService = { getScriptProperties: () => ({ getProperty: k => k === 'DASH_PUBLIC' ? pub : prop }) };
 global.ContentService = { MimeType: { JSON: 'json' }, createTextOutput: t => ({ t, setMimeType() { return this; } }) };
 global.HtmlService = { createHtmlOutputFromFile: () => ({ setTitle() { return this; }, addMetaTag() { return this; }, html: true }) };
 global.SpreadsheetApp = { getActive: () => ({ getSheetByName: () => null }) };
@@ -13,6 +14,10 @@ assert.strictEqual(call({ action: 'data' }).error, 'unauthorized');
 assert.strictEqual(call({ action: 'data', token: 'bad' }).error, 'unauthorized');
 const ok = call({ action: 'data', token: 'secret' });
 assert(Array.isArray(ok.months) && ok.error === undefined);
+pub = '1';
+assert(Array.isArray(call({ action: 'data' }).months), 'public mode needs no token');
+pub = null;
+assert.strictEqual(call({ action: 'data' }).error, 'unauthorized');
 assert.strictEqual(m.doGet({ parameter: {} }).html, true);                       // الصفحة العادية
 assert.strictEqual(m.doGet().html, true);
 console.log('API TESTS PASSED');

@@ -199,6 +199,8 @@ function onOpen() {
     .addItem('إعداد أولي (Registry)', 'setup')
     .addItem('تفعيل التحديث اليومي', 'installDailyTrigger')
     .addItem('مفتاح الوصول لـ Vercel', 'setupApiToken')
+    .addItem('فتح الداشبورد بدون مفتاح', 'allowPublicAccess')
+    .addItem('إرجاع الحماية بالمفتاح', 'requireTokenAccess')
     .addToUi();
 }
 
@@ -405,6 +407,11 @@ function setupApiToken() {
   return t;
 }
 
+/** فتح الداشبورد للجميع بدون مفتاح (أي شخص معه الرابط يرى البيانات). */
+function allowPublicAccess() { PropertiesService.getScriptProperties().setProperty('DASH_PUBLIC', '1'); try { SpreadsheetApp.getUi().alert('تم فتح الداشبورد بدون مفتاح.'); } catch (e) {} }
+/** يرجّع الحماية بالمفتاح. */
+function requireTokenAccess() { PropertiesService.getScriptProperties().deleteProperty('DASH_PUBLIC'); try { SpreadsheetApp.getUi().alert('رجعت الحماية بالمفتاح.'); } catch (e) {} }
+
 function json_(obj) {
   return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
 }
@@ -412,9 +419,11 @@ function json_(obj) {
 function doGet(e) {
   const p = (e && e.parameter) || {};
   if (p.action === 'data') {
-    const token = PropertiesService.getScriptProperties().getProperty('DASH_TOKEN');
-    // بدون مفتاح مضبوط أو مفتاح خاطئ: لا بيانات.
-    if (!token || p.token !== token) return json_({ error: 'unauthorized' });
+    const props = PropertiesService.getScriptProperties();
+    const token = props.getProperty('DASH_TOKEN');
+    const open = props.getProperty('DASH_PUBLIC') === '1';
+    // الوضع المفتوح أو مفتاح صحيح فقط؛ غير ذلك لا بيانات.
+    if (!open && (!token || p.token !== token)) return json_({ error: 'unauthorized' });
     try { return json_(getDashboardData()); } catch (err) { return json_({ error: String(err && err.message || err) }); }
   }
   return HtmlService.createHtmlOutputFromFile('index')
