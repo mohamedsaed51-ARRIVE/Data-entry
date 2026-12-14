@@ -16,6 +16,7 @@ const CFG = {
   PICKUP_OUT: 'Pickup_Data',
   DAILY_OUT: 'Daily_Data',
   CHECKS_OUT: 'Checks',
+  ISSUES_OUT: 'Data_Issues',
   DELIVERY_TAB: 'delivery performance',
   PICKUP_TAB: 'daily pick up',
   UNKNOWN_AM: 'غير محدد',
@@ -187,6 +188,65 @@ function findSheetLoose_(ss, wanted) {
   const all = ss.getSheets();
   for (let i = 0; i < all.length; i++) if (norm_(all[i].getName()) === w) return all[i];
   return null;
+}
+
+
+/* ======================= Data issues (تابات مشاكل الداتا) ======================= */
+
+/** أنواع المشاكل: [الكود، الوصف، الخطورة]. الخطورة: high / medium / low */
+const ISSUE_TYPES = {
+  NO_AM: ['راسل بدون مدير حساب (#N/A)', 'high'],
+  MISMATCH: ['فرق بين إجمالي التسليم والبيك أب للراسل', 'high'],
+  ONE_SIDE: ['راسل موجود في ورقة واحدة فقط', 'high'],
+  FLAGGED: ['حساب عليه تنبيه «الرجوع للحسابات / غير قابل للفتح»', 'medium'],
+  STATUS_ERR: ['حالة العميل خطأ (#DIV/0! / #N/A)', 'medium'],
+  AM_CHANGED: ['اختلاف مدير الحساب عن الشهر السابق', 'medium'],
+  DAILY_GAP: ['مجموع الأيام لا يساوي Total of AWB', 'medium'],
+  SETUP_NA: ['نوع التجهيز #N/A (Data entry)', 'low'],
+  NO_STATUS: ['حالة العميل فارغة رغم وجود حجم', 'low']
+};
+
+/**
+ * يبني قائمة مشاكل الداتا من صفوف Delivery_Data و Pickup_Data (دالة نقية قابلة للاختبار).
+ * يرجع صفوفًا: [month, type, severity, am, client, detail, value]
+ */
+function buildIssues_(del, pick) {
+  const out = [];
+  const add = function (m, t, am, client, detail, value) {
+    out.push([m, t, ISSUE_TYPES[t][1], am, client, detail, value == null ? '' : value]);
+  };
+  const dBy = {}, pBy = {};
+  del.forEach(function (r) { dBy[r[0] + '|' + clientKey_(r[2])] = r; });
+  pick.forEach(function (r) { pBy[r[0] + '|' + clientKey_(r[2])] = r; });
+  const lastAM = {};
+  del.slice().sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0; }).forEach(function (r) {
+    const k = clientKey_(r[2]), m = r[0], total = toNum_(r[8]);
+    if (r[1] === CFG.UNKNOWN_AM) add(m, 'NO_AM', r[1], r[2], 'مدير الحساب غير محدد', total);
+    if (toNum_(r[9]) === 1) add(m, 'FLAGGED', r[1], r[2], 'علامة مراجعة حسابات', total);
+    const p = pBy[m + '|' + k];
+    if (!p) add(m, 'ONE_SIDE', r[1], r[2], 'موجود في delivery performance وغير موجود في daily pick up', total);
+    else if (Math.abs(total - toNum_(p[3])) > 0) add(m, 'MISMATCH', r[1], r[2], 'تسليم ' + total + ' ≠ بيك أب ' + toNum_(p[3]), total - toNum_(p[3]));
+    const prev = lastAM[k];
+    if (prev && prev.am !== r[1] && prev.am !== CFG.UNKNOWN_AM && r[1] !== CFG.UNKNOWN_AM)
+      add(m, 'AM_CHANGED', r[1], r[2], prev.am + ' (' + prev.m + ') ← ' + r[1], total);
+    lastAM[k] = { am: r[1], m: m };
+  });
+  pick.forEach(function (r) {
+    const k = clientKey_(r[2]), m = r[0], total = toNum_(r[3]);
+    if (!dBy[m + '|' + k]) add(m, 'ONE_SIDE', r[1], r[2], 'موجود في daily pick up وغير موجود في delivery performance', total);
+    const st = String(r[5] == null ? '' : r[5]).trim();
+    if (/^#/.test(st)) add(m, 'STATUS_ERR', r[1], r[2], 'قيمة الحالة: ' + st, total);
+    else if (!st && total > 0) add(m, 'NO_STATUS', r[1], r[2], 'عمود Customer Status فارغ', total);
+    if (/^#n\/a$/i.test(String(r[6] == null ? '' : r[6]).trim())) add(m, 'SETUP_NA', r[1], r[2], 'نوع التجهيز #N/A', total);
+    const ds = toNum_(r[7]);
+    if (Math.abs(ds - total) > 0.5) add(m, 'DAILY_GAP', r[1], r[2], 'مجموع الأيام ' + ds + ' ≠ Total of AWB ' + total, ds - total);
+  });
+  const rank = { high: 0, medium: 1, low: 2 };
+  return out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : (rank[a[2]] - rank[b[2]]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0); });
+}
+
+function issueTypesList_() {
+  return Object.keys(ISSUE_TYPES).map(function (k) { return { key: k, label: ISSUE_TYPES[k][0], severity: ISSUE_TYPES[k][1] }; });
 }
 
 /* ======================= Setup / menu ======================= */
@@ -361,6 +421,8 @@ function doRefresh_(force) {
   writeTable_(ss, CFG.DELIVERY_OUT, ['Month', 'AccountManager', 'Client', 'Delivered', 'InProgress', 'Return', 'Returned', 'Compensated', 'Total', 'Flagged'], merge(old.del, fresh.del));
   writeTable_(ss, CFG.PICKUP_OUT, ['Month', 'AccountManager', 'Client', 'TotalAWB', 'AvgPerDay', 'CustomerStatus', 'Setup', 'DaysSum', 'Flagged'], merge(old.pick, fresh.pick));
   writeTable_(ss, CFG.DAILY_OUT, ['Month', 'Date', 'Day', 'Volume'], merge(old.daily, fresh.daily));
+  const allDel = merge(old.del, fresh.del), allPick = merge(old.pick, fresh.pick);
+  writeTable_(ss, CFG.ISSUES_OUT, ['Month', 'IssueType', 'Severity', 'AccountManager', 'Client', 'Detail', 'Value'], buildIssues_(allDel, allPick));
   writeTable_(ss, CFG.CHECKS_OUT, ['Month', 'Delivery total (calc)', 'Pickup total (calc)', 'Diff delivery-pickup', 'Pickup total (sheet header)', 'Daily total (sheet row)', 'Diff daily (calc - sheet)', 'Delivery clients', 'Pickup clients', 'AM = #N/A clients', 'Flagged accounts'], merge(old.checks, fresh.checks));
 }
 
@@ -384,7 +446,7 @@ function diagnose() {
 }
 
 /** أعمدة تُكتب كنص حتى لا يحوّلها Sheets لتاريخ (مثل 2026-06). */
-const TEXT_COLS_ = { Delivery_Data: [1], Pickup_Data: [1], Daily_Data: [1, 2], Checks: [1] };
+const TEXT_COLS_ = { Delivery_Data: [1], Pickup_Data: [1], Daily_Data: [1, 2], Checks: [1], Data_Issues: [1] };
 
 function writeTable_(ss, name, header, rows) {
   let sh = ss.getSheetByName(name);
@@ -455,10 +517,12 @@ function getDashboardData() {
     delivery: delivery,                       // [month, am, client, delivered, inprogress, return, returned, compensated, total, flagged]
     pickup: readTable_(CFG.PICKUP_OUT),       // [month, am, client, total, avg, status, setup, daysSum, flagged]
     daily: readTable_(CFG.DAILY_OUT).map(function (r) { return [r[0], String(r[1]), r[2], r[3]]; }),
-    checks: readTable_(CFG.CHECKS_OUT)
+    checks: readTable_(CFG.CHECKS_OUT),
+    issues: readTable_(CFG.ISSUES_OUT),       // [month, type, severity, am, client, detail, value]
+    issueTypes: issueTypesList_()
   };
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, extractId_, toNum_, runRefresh_, doGet, getDashboardData, refreshAll, refreshAllForce, CFG };
+  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, buildIssues_, ISSUE_TYPES, extractId_, toNum_, runRefresh_, doGet, getDashboardData, refreshAll, refreshAllForce, CFG };
 }
