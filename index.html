@@ -452,6 +452,8 @@ function pickType(k){ const e = document.getElementById('iType'); e.value = (e.v
 function sortIss(i){ issSortDir = (issSortKey === i) ? -issSortDir : 1; issSortKey = i; renderIssues(); }
 function renderIssues(){
   if (!D) return;
+  if (!Array.isArray(D.issues)) { document.getElementById('issChips').innerHTML = ''; document.getElementById('tIss').innerHTML = ''; document.getElementById('iCount').innerHTML = '<span style="color:var(--bad)">الـ API لا يرجّع بيانات المشاكل: نسخة Apps Script المنشورة قديمة. انسخ Code.gs الجديد ← Deploy ← New version.</span>'; return; }
+  if (!D.issues.length) { document.getElementById('issChips').innerHTML = ''; document.getElementById('tIss').innerHTML = ''; document.getElementById('iCount').innerHTML = '<span style="color:var(--bad)">ورقة Data_Issues فاضية: شغّل «تحديث كامل (كل الشهور)» من قائمة ARRIVE Dashboard.</span>'; return; }
   const types = D.issueTypes || [], tsel = val('iType'), base = issueFilter(true);
   const cnt = {}; base.forEach(r => cnt[r[1]] = (cnt[r[1]] || 0) + 1);
   document.getElementById('issChips').innerHTML = types.map(t => `<button class="chip ${tsel===t.key?'on':''}" onclick="pickType('${t.key}')"><b>${fmt(cnt[t.key]||0)}</b>${esc(t.label)} <span class="sev ${t.severity}">${SEV[t.severity]}</span></button>`).join('');
