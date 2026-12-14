@@ -206,9 +206,14 @@ td.n,th.n{text-align:left;direction:ltr;font-variant-numeric:tabular-nums}
   <div id="app" hidden>
     <div class="tabs"><button id="tabMain" class="on" onclick="setTab('main')">لوحة الحجم</button><button id="tabIssues" onclick="setTab('issues')">مشاكل الداتا <span id="issCount"></span></button></div>
     <div id="viewIssues" hidden>
+      <div class="card" style="margin-bottom:12px">
+        <h2>ملخص نوع التجهيز (Data entry) <span class="sub" id="peNote"></span></h2>
+        <div class="scroll" style="max-height:260px"><table id="tPE"></table></div>
+      </div>
       <div class="chips" id="issChips"></div>
       <div class="card">
         <div class="ifilters">
+          <label>المصدر <select id="iSrc"><option value="entry">تاب Data entry</option><option value="other">فحوصات أخرى</option><option value="">الكل</option></select></label>
           <label>الشهر <select id="iMonth"></select></label>
           <label>الخطورة <select id="iSev"><option value="">الكل</option><option value="high">عالية</option><option value="medium">متوسطة</option><option value="low">منخفضة</option></select></label>
           <label>النوع <select id="iType"></select></label>
@@ -439,15 +444,16 @@ function initIssues(){
   fill('iMonth', '<option value="">الكل</option>' + D.months.map(m => `<option value="${m.key}">${m.label}</option>`).join(''), pm || '');
   fill('iType', '<option value="">الكل</option>' + types.map(t => `<option value="${t.key}">${esc(t.label)}</option>`).join(''), pt || '');
   fill('iAM', '<option value="">الكل</option>' + [...new Set(I.map(r => r[3]))].sort().map(a => `<option value="${esc(a)}">${esc(a)}</option>`).join(''), pa || '');
-  ['iMonth','iSev','iType','iAM'].forEach(id => document.getElementById(id).onchange = renderIssues);
+  ['iSrc','iMonth','iSev','iType','iAM'].forEach(id => document.getElementById(id).onchange = renderIssues);
   document.getElementById('iSearch').oninput = renderIssues;
 }
 function issueFilter(skipType){
-  const m = val('iMonth'), s = val('iSev'), t = val('iType'), a = val('iAM'), q = val('iSearch').trim().toLowerCase();
-  return (D.issues || []).filter(r => (!m || r[0] === m) && (!s || r[2] === s) && (skipType || !t || r[1] === t) && (!a || r[3] === a) &&
+  const m = val('iMonth'), s = val('iSev'), t = val('iType'), a = val('iAM'), q = val('iSearch').trim().toLowerCase(), src = val('iSrc');
+  return (D.issues || []).filter(r => (!m || r[0] === m) && (!src || srcOf(r[1]) === src) && (!s || r[2] === s) && (skipType || !t || r[1] === t) && (!a || r[3] === a) &&
     (!q || String(r[4]).toLowerCase().includes(q) || String(r[5]).toLowerCase().includes(q)));
 }
-function resetIssues(){ ['iMonth','iSev','iType','iAM'].forEach(id => document.getElementById(id).value = ''); document.getElementById('iSearch').value = ''; renderIssues(); }
+function srcOf(t){ const x = (D.issueTypes || []).find(y => y.key === t); return x ? x.src : ''; }
+function resetIssues(){ ['iMonth','iSev','iType','iAM'].forEach(id => document.getElementById(id).value = ''); document.getElementById('iSrc').value = 'entry'; document.getElementById('iSearch').value = ''; renderIssues(); }
 function pickType(k){ const e = document.getElementById('iType'); e.value = (e.value === k ? '' : k); renderIssues(); }
 function sortIss(i){ issSortDir = (issSortKey === i) ? -issSortDir : 1; issSortKey = i; renderIssues(); }
 function renderIssues(){
@@ -456,17 +462,30 @@ function renderIssues(){
   if (!D.issues.length) { document.getElementById('issChips').innerHTML = ''; document.getElementById('tIss').innerHTML = ''; document.getElementById('iCount').innerHTML = '<span style="color:var(--bad)">ورقة Data_Issues فاضية: شغّل «تحديث كامل (كل الشهور)» من قائمة ARRIVE Dashboard.</span>'; return; }
   const types = D.issueTypes || [], tsel = val('iType'), base = issueFilter(true);
   const cnt = {}; base.forEach(r => cnt[r[1]] = (cnt[r[1]] || 0) + 1);
-  document.getElementById('issChips').innerHTML = types.map(t => `<button class="chip ${tsel===t.key?'on':''}" onclick="pickType('${t.key}')"><b>${fmt(cnt[t.key]||0)}</b>${esc(t.label)} <span class="sev ${t.severity}">${SEV[t.severity]}</span></button>`).join('');
+  document.getElementById('issChips').innerHTML = types.filter(t => !val('iSrc') || t.src === val('iSrc')).map(t => `<button class="chip ${tsel===t.key?'on':''}" onclick="pickType('${t.key}')"><b>${fmt(cnt[t.key]||0)}</b>${esc(t.label)} <span class="sev ${t.severity}">${SEV[t.severity]}</span></button>`).join('');
   const rank = {high:0, medium:1, low:2};
   issView = issueFilter(false).slice().sort((a,b) => {
     const x = issSortKey === 2 ? rank[a[2]] : a[issSortKey], y = issSortKey === 2 ? rank[b[2]] : b[issSortKey];
     return (x > y ? 1 : x < y ? -1 : 0) * issSortDir;
   });
+  renderPE();
   const lbl = {}; types.forEach(t => lbl[t.key] = t.label);
   const heads = [[0,'الشهر'],[2,'الخطورة'],[1,'النوع'],[3,'مدير الحساب'],[4,'الراسل'],[5,'التفاصيل'],[6,'القيمة']];
   document.getElementById('tIss').innerHTML = '<tr>' + heads.map(h => `<th class="${h[0]===6?'n':''}" onclick="sortIss(${h[0]})">${h[1]}</th>`).join('') + '</tr>' +
     issView.slice(0, 500).map(r => `<tr><td>${r[0]}</td><td><span class="sev ${r[2]}">${SEV[r[2]]||r[2]}</span></td><td>${esc(lbl[r[1]]||r[1])}</td><td>${esc(r[3])}</td><td>${esc(r[4])}</td><td>${esc(r[5])}</td><td class="n">${r[6]===''?'':fmt(+r[6])}</td></tr>`).join('');
   document.getElementById('iCount').textContent = issView.length ? 'عدد المشاكل: ' + fmt(issView.length) + (issView.length > 500 ? ' (يظهر أول 500؛ استخدم الفلاتر أو التصدير)' : '') : 'لا توجد مشاكل بهذه الفلاتر';
+}
+function renderPE(){
+  const m = val('iMonth'), E = (D.entry || []).filter(r => !m || r[0] === m);
+  const note = document.getElementById('peNote');
+  if (!E.length) { document.getElementById('tPE').innerHTML = ''; note.textContent = '– لا توجد بيانات Data entry' + (m ? ' لهذا الشهر' : '') + '. شغّل «تحديث كامل (كل الشهور)».'; return; }
+  const vol = {}; D.delivery.forEach(r => { if (!m || r[0] === m) vol[r[0] + '|' + r[2].toLowerCase()] = r[8]; });
+  const g = {}; E.forEach(r => { const t = r[3] === '' ? '(فارغ)' : r[3]; const x = g[t] = g[t] || {n:0, v:0}; x.n++; x.v += vol[r[0] + '|' + String(r[2]).toLowerCase()] || 0; });
+  const tot = Object.values(g).reduce((a, x) => ({n:a.n+x.n, v:a.v+x.v}), {n:0, v:0});
+  note.textContent = m ? '– ' + m : '– كل الشهور';
+  document.getElementById('tPE').innerHTML = '<tr><th>نوع التجهيز</th><th class="n">عدد الاكونتات</th><th class="n">الحجم</th><th class="n">% من الحجم</th></tr>' +
+    Object.entries(g).sort((a,b) => b[1].v - a[1].v).map(([t,x]) => `<tr><td>${esc(t)}${(t==='(فارغ)'||t==='#N/A')?'<span class="tag">مشكلة</span>':''}</td><td class="n">${fmt(x.n)}</td><td class="n">${fmt(x.v)}</td><td class="n">${pf(pct(x.v, tot.v))}</td></tr>`).join('') +
+    `<tr><td><b>الإجمالي</b></td><td class="n"><b>${fmt(tot.n)}</b></td><td class="n"><b>${fmt(tot.v)}</b></td><td class="n"></td></tr>`;
 }
 function exportIssues(){
   const q = v => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';

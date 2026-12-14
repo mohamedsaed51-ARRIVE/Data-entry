@@ -17,6 +17,8 @@ const CFG = {
   DAILY_OUT: 'Daily_Data',
   CHECKS_OUT: 'Checks',
   ISSUES_OUT: 'Data_Issues',
+  ENTRY_OUT: 'Entry_Data',
+  ENTRY_TAB: 'Data entry',
   DELIVERY_TAB: 'delivery performance',
   PICKUP_TAB: 'daily pick up',
   UNKNOWN_AM: 'غير محدد',
@@ -176,6 +178,30 @@ function parsePickup_(values, monthKey) {
   return { title: title, headerTotal: headerTotal, sheetDailyTotal: sheetDaily.reduce(function (a, b) { return a + b; }, 0), daily: daily, rows: rows };
 }
 
+/** يقرأ تاب Data entry (الأعمدة A:D فقط؛ الجدول الملخص على اليمين لا يُقرأ) → [{code, client, flagged, type}] */
+function parseEntry_(values) {
+  const hr = findHeaderRow_(values, function (t) { return t === 'client code'; }, 10);
+  if (hr < 0) return [];
+  const h = values[hr];
+  let cCode = -1, cName = -1, cType = -1;
+  h.forEach(function (v, i) {
+    const k = norm_(v);
+    if (k === 'client code' && cCode < 0) cCode = i;
+    else if (k === 'الراسل' && cName < 0) cName = i;
+    else if (k === 'نوع التجهيز' && cType < 0) cType = i;
+  });
+  if (cCode < 0 || cName < 0 || cType < 0) return [];
+  const rows = [];
+  for (let r = hr + 1; r < values.length; r++) {
+    const row = values[r];
+    const cc = cleanClient_(row[cName]);
+    if (isSkippableRow_(cc.name)) continue;
+    rows.push({ code: String(row[cCode] == null ? '' : row[cCode]).trim(), client: cc.name, flagged: cc.flagged,
+      type: String(row[cType] == null ? '' : row[cType]).replace(/\s+/g, ' ').trim() });
+  }
+  return rows;
+}
+
 function extractId_(s) {
   s = String(s || '').trim();
   const m = s.match(/\/d\/([a-zA-Z0-9_-]+)/);
@@ -195,22 +221,29 @@ function findSheetLoose_(ss, wanted) {
 
 /** أنواع المشاكل: [الكود، الوصف، الخطورة]. الخطورة: high / medium / low */
 const ISSUE_TYPES = {
-  NO_AM: ['راسل بدون مدير حساب (#N/A)', 'high'],
-  MISMATCH: ['فرق بين إجمالي التسليم والبيك أب للراسل', 'high'],
-  ONE_SIDE: ['راسل موجود في ورقة واحدة فقط', 'high'],
-  FLAGGED: ['حساب عليه تنبيه «الرجوع للحسابات / غير قابل للفتح»', 'medium'],
-  STATUS_ERR: ['حالة العميل خطأ (#DIV/0! / #N/A)', 'medium'],
-  AM_CHANGED: ['اختلاف مدير الحساب عن الشهر السابق', 'medium'],
-  DAILY_GAP: ['مجموع الأيام لا يساوي Total of AWB', 'medium'],
-  SETUP_NA: ['نوع التجهيز #N/A (Data entry)', 'low'],
-  NO_STATUS: ['حالة العميل فارغة رغم وجود حجم', 'low']
+  // --- من تاب Data entry (المصدر الأساسي لمشاكل الداتا) ---
+  DE_NO_TYPE: ['راسل عليه حجم ونوع التجهيز فارغ (Data entry)', 'high', 'entry'],
+  DE_NA: ['نوع التجهيز #N/A (Data entry)', 'high', 'entry'],
+  DE_MISSING: ['راسل عليه حجم وغير موجود في تاب Data entry', 'high', 'entry'],
+  DE_DUP: ['تكرار كود/اسم الراسل في Data entry', 'medium', 'entry'],
+  DE_IDLE: ['راسل في Data entry بدون نوع تجهيز وبدون حجم', 'low', 'entry'],
+  // --- فحوصات أخرى على أوراق التسليم والبيك أب ---
+  NO_AM: ['راسل بدون مدير حساب (#N/A)', 'high', 'other'],
+  MISMATCH: ['فرق بين إجمالي التسليم والبيك أب للراسل', 'high', 'other'],
+  ONE_SIDE: ['راسل موجود في ورقة واحدة فقط', 'high', 'other'],
+  FLAGGED: ['حساب عليه تنبيه «الرجوع للحسابات / غير قابل للفتح»', 'medium', 'other'],
+  STATUS_ERR: ['حالة العميل خطأ (#DIV/0! / #N/A)', 'medium', 'other'],
+  AM_CHANGED: ['اختلاف مدير الحساب عن الشهر السابق', 'medium', 'other'],
+  DAILY_GAP: ['مجموع الأيام لا يساوي Total of AWB', 'medium', 'other'],
+  NO_STATUS: ['حالة العميل فارغة رغم وجود حجم', 'low', 'other']
 };
 
 /**
  * يبني قائمة مشاكل الداتا من صفوف Delivery_Data و Pickup_Data (دالة نقية قابلة للاختبار).
+ * entry (اختياري) = صفوف Entry_Data: [month, code, client, setupType, flagged]
  * يرجع صفوفًا: [month, type, severity, am, client, detail, value]
  */
-function buildIssues_(del, pick) {
+function buildIssues_(del, pick, entry) {
   const out = [];
   const add = function (m, t, am, client, detail, value) {
     out.push([m, t, ISSUE_TYPES[t][1], am, client, detail, value == null ? '' : value]);
@@ -237,16 +270,35 @@ function buildIssues_(del, pick) {
     const st = String(r[5] == null ? '' : r[5]).trim();
     if (/^#/.test(st)) add(m, 'STATUS_ERR', r[1], r[2], 'قيمة الحالة: ' + st, total);
     else if (!st && total > 0) add(m, 'NO_STATUS', r[1], r[2], 'عمود Customer Status فارغ', total);
-    if (/^#n\/a$/i.test(String(r[6] == null ? '' : r[6]).trim())) add(m, 'SETUP_NA', r[1], r[2], 'نوع التجهيز #N/A', total);
     const ds = toNum_(r[7]);
     if (Math.abs(ds - total) > 0.5) add(m, 'DAILY_GAP', r[1], r[2], 'مجموع الأيام ' + ds + ' ≠ Total of AWB ' + total, ds - total);
   });
+  // ---- مشاكل تاب Data entry ----
+  const entryMonths = {};
+  (entry || []).forEach(function (r) { entryMonths[r[0]] = true; });
+  const eBy = {}, codeSeen = {}, nameSeen = {};
+  (entry || []).forEach(function (r) {
+    const m = r[0], k = clientKey_(r[2]), type = String(r[3] == null ? '' : r[3]).trim();
+    const d = dBy[m + '|' + k], vol = d ? toNum_(d[8]) : 0, am = d ? d[1] : CFG.UNKNOWN_AM;
+    eBy[m + '|' + k] = true;
+    if (/^#n\/a$/i.test(type)) add(m, 'DE_NA', am, r[2], 'الكود ' + r[1] + ' – نوع التجهيز #N/A', vol);
+    else if (!type) add(m, vol > 0 ? 'DE_NO_TYPE' : 'DE_IDLE', am, r[2], 'الكود ' + r[1] + ' – نوع التجهيز فارغ', vol);
+    const ck = m + '|' + String(r[1]).trim().toLowerCase(), nk = m + '|' + k;
+    if (String(r[1]).trim() && codeSeen[ck]) add(m, 'DE_DUP', am, r[2], 'كود مكرر ' + r[1] + ' (مع «' + codeSeen[ck] + '»)', vol);
+    else if (nameSeen[nk]) add(m, 'DE_DUP', am, r[2], 'اسم مكرر بكود مختلف (' + r[1] + ' / ' + nameSeen[nk] + ')', vol);
+    codeSeen[ck] = codeSeen[ck] || r[2]; nameSeen[nk] = nameSeen[nk] || r[1];
+  });
+  del.forEach(function (r) {
+    if (entryMonths[r[0]] && toNum_(r[8]) > 0 && !eBy[r[0] + '|' + clientKey_(r[2])])
+      add(r[0], 'DE_MISSING', r[1], r[2], 'غير موجود في تاب Data entry', toNum_(r[8]));
+  });
+
   const rank = { high: 0, medium: 1, low: 2 };
   return out.sort(function (a, b) { return a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : (rank[a[2]] - rank[b[2]]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0); });
 }
 
 function issueTypesList_() {
-  return Object.keys(ISSUE_TYPES).map(function (k) { return { key: k, label: ISSUE_TYPES[k][0], severity: ISSUE_TYPES[k][1] }; });
+  return Object.keys(ISSUE_TYPES).map(function (k) { return { key: k, label: ISSUE_TYPES[k][0], severity: ISSUE_TYPES[k][1], src: ISSUE_TYPES[k][2] }; });
 }
 
 /* ======================= Setup / menu ======================= */
@@ -313,11 +365,12 @@ function fetchMonthSources_(id) {
     const pT = titles.filter(function (t) { return norm_(t) === norm_(CFG.PICKUP_TAB); })[0];
     if (!dT) throw new Error('ورقة "delivery performance" غير موجودة');
     if (!pT) throw new Error('ورقة "daily pick up" غير موجودة');
-    const res = Sheets.Spreadsheets.Values.batchGet(id, {
-      ranges: [q_(dT) + '!A1:AD' + CFG.MAX_ROWS, q_(pT) + '!A1:BH' + CFG.MAX_ROWS],
-      valueRenderOption: 'FORMATTED_VALUE'
-    });
-    return { name: meta.properties.title, d: res.valueRanges[0].values || [], p: res.valueRanges[1].values || [], via: 'api', ms: Date.now() - t0 };
+    const eT = titles.filter(function (t) { return norm_(t) === norm_(CFG.ENTRY_TAB); })[0];
+    const ranges = [q_(dT) + '!A1:AD' + CFG.MAX_ROWS, q_(pT) + '!A1:BH' + CFG.MAX_ROWS];
+    if (eT) ranges.push(q_(eT) + '!A1:D' + CFG.MAX_ROWS);
+    const res = Sheets.Spreadsheets.Values.batchGet(id, { ranges: ranges, valueRenderOption: 'FORMATTED_VALUE' });
+    return { name: meta.properties.title, d: res.valueRanges[0].values || [], p: res.valueRanges[1].values || [],
+      e: eT ? (res.valueRanges[2].values || []) : null, via: 'api', ms: Date.now() - t0 };
   }
   const src = SpreadsheetApp.openById(id);
   const dSh = findSheetLoose_(src, CFG.DELIVERY_TAB), pSh = findSheetLoose_(src, CFG.PICKUP_TAB);
@@ -327,7 +380,8 @@ function fetchMonthSources_(id) {
     const r = Math.max(1, Math.min(sh.getLastRow(), CFG.MAX_ROWS)), c = Math.max(1, Math.min(sh.getLastColumn(), maxC));
     return sh.getRange(1, 1, r, c).getDisplayValues();
   };
-  return { name: src.getName(), d: rd(dSh, 30), p: rd(pSh, 60), via: 'SpreadsheetApp', ms: Date.now() - t0 };
+  const eSh = findSheetLoose_(src, CFG.ENTRY_TAB);
+  return { name: src.getName(), d: rd(dSh, 30), p: rd(pSh, 60), e: eSh ? rd(eSh, 4) : null, via: 'SpreadsheetApp', ms: Date.now() - t0 };
 }
 
 function isKey_(k) { return /^\d{4}-\d{2}$/.test(String(k || '')); }
@@ -351,7 +405,7 @@ function doRefresh_(force) {
   const last = reg.getLastRow();
   const regRows = last > 1 ? reg.getRange(2, 1, last - 1, 6).getValues() : [];
 
-  const old = { del: readTable_(CFG.DELIVERY_OUT), pick: readTable_(CFG.PICKUP_OUT), daily: readTable_(CFG.DAILY_OUT), checks: readTable_(CFG.CHECKS_OUT) };
+  const old = { del: readTable_(CFG.DELIVERY_OUT), pick: readTable_(CFG.PICKUP_OUT), daily: readTable_(CFG.DAILY_OUT), checks: readTable_(CFG.CHECKS_OUT), entry: readTable_(CFG.ENTRY_OUT) };
   const have = {};
   old.del.forEach(function (r) { have[r[0]] = true; });
   // آخر شهرين دائمًا يُعاد قراءتهم (بيتغيروا). الأقدم يُترك لو اتقرأ قبل كده.
@@ -359,7 +413,7 @@ function doRefresh_(force) {
   const recent = {};
   known.slice(-2).forEach(function (k) { recent[k] = true; });
 
-  const fresh = { del: [], pick: [], daily: [], checks: [] };
+  const fresh = { del: [], pick: [], daily: [], checks: [], entry: [] };
   const processed = {}, seen = {}, status = [];
 
   regRows.forEach(function (rr) {
@@ -396,6 +450,7 @@ function doRefresh_(force) {
       pRaw.rows.forEach(function (x) {
         fresh.pick.push([key, x.am, x.client, x.total, x.avg, x.status, x.entry, x.daysSum, x.flagged ? 1 : 0]);
       });
+      if (srcData.e) parseEntry_(srcData.e).forEach(function (x) { fresh.entry.push([key, x.code, x.client, x.type, x.flagged ? 1 : 0]); });
       pRaw.daily.forEach(function (d) { fresh.daily.push([key, d.date, d.day, d.volume]); });
 
       const dTot = dRaw.rows.reduce(function (a, x) { return a + x.total; }, 0);
@@ -421,8 +476,9 @@ function doRefresh_(force) {
   writeTable_(ss, CFG.DELIVERY_OUT, ['Month', 'AccountManager', 'Client', 'Delivered', 'InProgress', 'Return', 'Returned', 'Compensated', 'Total', 'Flagged'], merge(old.del, fresh.del));
   writeTable_(ss, CFG.PICKUP_OUT, ['Month', 'AccountManager', 'Client', 'TotalAWB', 'AvgPerDay', 'CustomerStatus', 'Setup', 'DaysSum', 'Flagged'], merge(old.pick, fresh.pick));
   writeTable_(ss, CFG.DAILY_OUT, ['Month', 'Date', 'Day', 'Volume'], merge(old.daily, fresh.daily));
-  const allDel = merge(old.del, fresh.del), allPick = merge(old.pick, fresh.pick);
-  writeTable_(ss, CFG.ISSUES_OUT, ['Month', 'IssueType', 'Severity', 'AccountManager', 'Client', 'Detail', 'Value'], buildIssues_(allDel, allPick));
+  const allDel = merge(old.del, fresh.del), allPick = merge(old.pick, fresh.pick), allEntry = merge(old.entry, fresh.entry);
+  writeTable_(ss, CFG.ENTRY_OUT, ['Month', 'ClientCode', 'Client', 'SetupType', 'Flagged'], allEntry);
+  writeTable_(ss, CFG.ISSUES_OUT, ['Month', 'IssueType', 'Severity', 'AccountManager', 'Client', 'Detail', 'Value'], buildIssues_(allDel, allPick, allEntry));
   writeTable_(ss, CFG.CHECKS_OUT, ['Month', 'Delivery total (calc)', 'Pickup total (calc)', 'Diff delivery-pickup', 'Pickup total (sheet header)', 'Daily total (sheet row)', 'Diff daily (calc - sheet)', 'Delivery clients', 'Pickup clients', 'AM = #N/A clients', 'Flagged accounts'], merge(old.checks, fresh.checks));
 }
 
@@ -446,7 +502,7 @@ function diagnose() {
 }
 
 /** أعمدة تُكتب كنص حتى لا يحوّلها Sheets لتاريخ (مثل 2026-06). */
-const TEXT_COLS_ = { Delivery_Data: [1], Pickup_Data: [1], Daily_Data: [1, 2], Checks: [1], Data_Issues: [1] };
+const TEXT_COLS_ = { Delivery_Data: [1], Pickup_Data: [1], Daily_Data: [1, 2], Checks: [1], Data_Issues: [1], Entry_Data: [1] };
 
 function writeTable_(ss, name, header, rows) {
   let sh = ss.getSheetByName(name);
@@ -519,10 +575,11 @@ function getDashboardData() {
     daily: readTable_(CFG.DAILY_OUT).map(function (r) { return [r[0], String(r[1]), r[2], r[3]]; }),
     checks: readTable_(CFG.CHECKS_OUT),
     issues: readTable_(CFG.ISSUES_OUT),       // [month, type, severity, am, client, detail, value]
+    entry: readTable_(CFG.ENTRY_OUT),         // [month, code, client, setupType, flagged]
     issueTypes: issueTypesList_()
   };
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, buildIssues_, ISSUE_TYPES, extractId_, toNum_, runRefresh_, doGet, getDashboardData, refreshAll, refreshAllForce, CFG };
+  module.exports = { parseDelivery_, parsePickup_, normAM_, cleanClient_, monthKeyFromText_, buildIssues_, parseEntry_, ISSUE_TYPES, extractId_, toNum_, runRefresh_, doGet, getDashboardData, refreshAll, refreshAllForce, CFG };
 }
